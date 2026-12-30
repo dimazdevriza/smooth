@@ -662,6 +662,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     unsafe {
         match m {
             WM_COPYDATA => {
+                if l.0 == 0 {
+                    return LRESULT(0);
+                }
                 let c = &*(l.0 as *const COPYDATASTRUCT);
                 if c.dwData == 3 && !c.lpData.is_null() {
                     let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);

@@ -127,29 +127,65 @@ impl Drop for Eyes {
     }
 }
 
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
+
+/// Whether to probe audio capture endpoints (WASAPI) for microphone detection instead of ConsentStore only.
+static AUDIO_PROBE: AtomicBool = AtomicBool::new(false);
+static WAKE_EVENT: AtomicIsize = AtomicIsize::new(0);
+
+/// Switch microphone detection between ConsentStore registry (AV-friendly default) and WASAPI capture probing.
+pub fn set_audio_probe(on: bool) {
+    if AUDIO_PROBE.swap(on, Relaxed) != on {
+        let h = WAKE_EVENT.load(Relaxed);
+        if h != 0 {
+            unsafe {
+                let _ = SetEvent(HANDLE(h as _));
+            }
+        }
+    }
+}
+
 /// Reports now and on every change - sleeps in between.
 pub fn watch(post: Post<InUse>) {
     crate::util::thread("privacy", move || unsafe {
-        let (Ok(cam), Ok(mic)) = (CreateEventW(None, false, false, None), CreateEventW(None, false, false, None)) else { return };
-        // Not every version of Windows writes down who uses the microphone or a camera, so we ask those who know.
-        let mut ears = Ears::new(move || drop(SetEvent(mic))).ok();
+        let (Ok(cam), Ok(mic), Ok(mic_reg), Ok(cfg)) =
+            (CreateEventW(None, false, false, None), CreateEventW(None, false, false, None), CreateEventW(None, false, false, None), CreateEventW(None, false, false, None))
+        else {
+            return;
+        };
+        WAKE_EVENT.store(cfg.0 as isize, Relaxed);
+        let mut probing = AUDIO_PROBE.load(Relaxed);
+        let mut ears = probing.then(|| Ears::new(move || drop(SetEvent(mic))).ok()).flatten();
         let eyes = Eyes::new(move || drop(SetEvent(cam))).ok();
-        let mut k = HKEY::default();
+        let mut cam_key = HKEY::default();
         // Next to it is written down who asks for the place and much else, all the time.
-        let store = [format!(r"{STORE}\webcam"), STORE.into()];
-        let listed = eyes.is_none() && store.iter().any(|p| RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(p), None, KEY_NOTIFY | KEY_READ, &mut k).is_ok());
+        let cam_store = [format!(r"{STORE}\webcam"), STORE.into()];
+        let cam_listed = eyes.is_none() && cam_store.iter().any(|p| RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(p), None, KEY_NOTIFY | KEY_READ, &mut cam_key).is_ok());
+        let mut mic_key = HKEY::default();
+        let mic_store = [format!(r"{STORE}\microphone"), STORE.into()];
+        let mic_listed = mic_store.iter().any(|p| RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(p), None, KEY_NOTIFY | KEY_READ, &mut mic_key).is_ok());
+        let mut mic_armed = false;
         let (mut now, mut last) = (InUse::default(), InUse::default());
-        // What has changed since the last look. The microphones are only opened when they have something to say.
+        // What has changed since the last look. The microphones are only opened when audio probing is enabled.
         let (mut seen, mut heard) = (true, true);
         loop {
+            let want_probe = AUDIO_PROBE.load(Relaxed);
+            if want_probe != probing {
+                probing = want_probe;
+                ears = probing.then(|| Ears::new(move || drop(SetEvent(mic))).ok()).flatten();
+                heard = true;
+            }
             if seen {
-                if listed && RegNotifyChangeKeyValue(k, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(cam), true).is_err() {
-                    return;
+                if cam_listed && RegNotifyChangeKeyValue(cam_key, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(cam), true).is_err() {
+                    break;
                 }
                 now.camera = eyes.as_ref().map_or_else(|| using("webcam"), Eyes::watching);
             }
             if heard {
-                now.microphone = ears.as_mut().map(|e| e.recording()).unwrap_or_default();
+                if !probing && mic_listed && !mic_armed {
+                    mic_armed = RegNotifyChangeKeyValue(mic_key, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(mic_reg), true).is_ok();
+                }
+                now.microphone = if probing { ears.as_mut().map(|e| e.recording()).unwrap_or_default() } else { using("microphone") };
             }
             // Windows' own parts are not worth an alert.
             for v in [&mut now.microphone, &mut now.camera] {
@@ -159,12 +195,26 @@ pub fn watch(post: Post<InUse>) {
                 last = now.clone();
                 post(now.clone());
             }
-            let woke = WaitForMultipleObjects(&[cam, mic], false, INFINITE);
+            let woke = WaitForMultipleObjects(&[cam, mic, mic_reg, cfg], false, INFINITE);
             if woke == WAIT_FAILED {
-                return;
+                break;
             }
-            seen = woke == WAIT_OBJECT_0;
-            heard = !seen;
+            let idx = woke.0.wrapping_sub(WAIT_OBJECT_0.0);
+            seen = idx == 0;
+            heard = idx == 1 || idx == 2;
+            if idx == 2 {
+                mic_armed = false;
+            }
+        }
+        WAKE_EVENT.store(0, Relaxed);
+        if cam_listed {
+            let _ = RegCloseKey(cam_key);
+        }
+        if mic_listed {
+            let _ = RegCloseKey(mic_key);
+        }
+        for h in [cam, mic, mic_reg, cfg] {
+            let _ = CloseHandle(h);
         }
     });
 }

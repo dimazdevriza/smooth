@@ -182,7 +182,16 @@ fn dib(b: &[u8]) -> Option<Pixels> {
         }
         let h = std::ptr::read_unaligned(b.as_ptr() as *const BITMAPINFOHEADER);
         let (w, rows) = (h.biWidth, h.biHeight.unsigned_abs());
-        if h.biSize < 40 || w <= 0 || rows == 0 || w > 20_000 || rows > 20_000 || w as usize * rows as usize > crate::image::MOST_PIXELS || !matches!(h.biBitCount, 8 | 16 | 24 | 32) {
+        if h.biSize < 40
+            || h.biSize as usize > b.len()
+            || !matches!(h.biCompression, c if c == BI_RGB.0 || c == BI_BITFIELDS.0)
+            || w <= 0
+            || rows == 0
+            || w > 20_000
+            || rows > 20_000
+            || (w as usize).checked_mul(rows as usize).is_none_or(|n| n > crate::image::MOST_PIXELS)
+            || !matches!(h.biBitCount, 8 | 16 | 24 | 32)
+        {
             return None;
         }
         let colors = if h.biBitCount <= 8 {
@@ -194,10 +203,11 @@ fn dib(b: &[u8]) -> Option<Pixels> {
         } else {
             h.biClrUsed.min(256)
         };
-        let masks = if h.biCompression == BI_BITFIELDS.0 && h.biSize == 40 { 12 } else { 0 };
-        let start = h.biSize as usize + masks + colors as usize * 4;
-        let stride = (w as usize * h.biBitCount as usize).div_ceil(32) * 4;
-        if b.len() < start + stride * rows as usize {
+        let masks = if h.biCompression == BI_BITFIELDS.0 && h.biSize == 40 { 12usize } else { 0 };
+        let start = (h.biSize as usize).checked_add(masks)?.checked_add((colors as usize).checked_mul(4)?)?;
+        let stride = (w as usize).checked_mul(h.biBitCount as usize)?.div_ceil(32).checked_mul(4)?;
+        let need = start.checked_add(stride.checked_mul(rows as usize)?)?;
+        if b.len() < need {
             return None;
         }
         let dc = GetDC(None);

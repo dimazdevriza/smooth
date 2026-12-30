@@ -253,12 +253,23 @@ impl Watch {
             }
         };
         let (a, b, c) = (send(Cmd::Song), send(Cmd::Changed), send(Cmd::Changed));
-        let tokens = [
-            session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| a()))?,
-            session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| b()))?,
-            session.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| c()))?,
-        ];
-        Ok(Watch { session, tokens })
+        let t0 = session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| a()))?;
+        let t1 = match session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| b())) {
+            Ok(t) => t,
+            Err(e) => {
+                let _ = session.RemoveMediaPropertiesChanged(t0);
+                return Err(e);
+            }
+        };
+        let t2 = match session.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| c())) {
+            Ok(t) => t,
+            Err(e) => {
+                let _ = session.RemovePlaybackInfoChanged(t1);
+                let _ = session.RemoveMediaPropertiesChanged(t0);
+                return Err(e);
+            }
+        };
+        Ok(Watch { session, tokens: [t0, t1, t2] })
     }
 }
 impl Drop for Watch {
@@ -314,15 +325,19 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
     crate::util::thread("media", move || {
         let Some(m) = manager() else { return };
         let send = own.clone();
-        let _ = m.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = send.send(Cmd::Sessions);
-            Ok(())
-        }));
+        let cur_token = m
+            .CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
+                let _ = send.send(Cmd::Sessions);
+                Ok(())
+            }))
+            .ok();
         let send = own.clone();
-        let _ = m.SessionsChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = send.send(Cmd::Sessions);
-            Ok(())
-        }));
+        let list_token = m
+            .SessionsChanged(&TypedEventHandler::new(move |_, _| {
+                let _ = send.send(Cmd::Sessions);
+                Ok(())
+            }))
+            .ok();
         let mut watch: Option<Watch> = None;
         let mut picked: Option<(Session, String)> = None;
         let mut song = (String::new(), String::new(), None);
@@ -427,6 +442,12 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 Ok(c) => gather(c, &rx),
                 Err(_) => break,
             };
+        }
+        if let Some(t) = cur_token {
+            let _ = m.RemoveCurrentSessionChanged(t);
+        }
+        if let Some(t) = list_token {
+            let _ = m.RemoveSessionsChanged(t);
         }
     });
     tx

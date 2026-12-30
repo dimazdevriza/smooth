@@ -482,7 +482,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
-        Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
+        Page::Privacy => &["feeds.clipboard", "feeds.persist_clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember", "feeds.mic_audio_probe"],
         Page::About => &["general.updates"],
     }
 }
@@ -1342,6 +1342,9 @@ fn privacy(l: &mut List) {
     l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
     l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
     if cfg.feeds.clipboard {
+        l.toggle(tr("Keep copied items on disk"), tr("Sealed for this Windows account; off keeps clipboard history in memory only"), cfg.feeds.persist_clipboard, |c| {
+            c.feeds.persist_clipboard ^= true
+        });
         l.toggle(tr("Leave out keys and tokens"), tr("Text that looks like an access key or a private key is not remembered"), cfg.feeds.skip_secrets, |c| c.feeds.skip_secrets ^= true);
     }
     // Things can also be dragged there while copying is not remembered.
@@ -1351,6 +1354,9 @@ fn privacy(l: &mut List) {
         &tr("And up to {} pictures").replace("{}", &Stash::pictures(cfg.feeds.remember).to_string()),
         picks!(cfg.feeds.remember, feeds.remember; "50" => 50, "150" => 150, "500" => 500),
     );
+    l.toggle(tr("Probe audio devices for microphone indicator"), tr("Off reads Windows privacy records only and avoids antivirus microphone alerts"), cfg.feeds.mic_audio_probe, |c| {
+        c.feeds.mic_audio_probe ^= true
+    });
     l.section(tr("What goes online"));
     l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
     l.note(tr("Lyrics come from lrclib.net, also only if you switch them on. It is told the title and the artist of each song, once."));

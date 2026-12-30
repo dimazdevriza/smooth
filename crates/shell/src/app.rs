@@ -342,6 +342,8 @@ pub struct App {
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
+    /// Native Windows shell overlay (Start, Search, Task View) is active while stepped aside for a game.
+    native_overlay: bool,
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
     /// The taskbar of Explorer that knows of us.
@@ -445,7 +447,9 @@ impl App {
         st.user = util::user_name();
         st.todos = store::load(&file(TODOS));
         st.own = store::load(&file(OWN));
-        st.stash = store::load_with(&file(STASH), vault::unseal);
+        if st.cfg.feeds.persist_clipboard {
+            st.stash = store::load_with(&file(STASH), vault::unseal);
+        }
         st.stash.most = Some(st.cfg.feeds.remember);
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
@@ -528,6 +532,7 @@ impl App {
             reached: vec![],
             revealed: None,
             game: false,
+            native_overlay: false,
             xbox: false,
             explorer: taskbar::main_bar(),
             rooms: taskbar::Rooms::now(),
@@ -583,6 +588,7 @@ impl App {
         a.banners();
         wins::watch(a.link.post(Msg::Windows));
         wins::watch_xbox(a.link.post(Msg::Xbox));
+        os::privacy::set_audio_probe(a.st.cfg.feeds.mic_audio_probe);
         os::privacy::watch(a.link.post(Msg::InUse));
         if a.st.cfg.alerts.downloads {
             os::downloads::watch(a.link.post(Msg::Downloaded));
@@ -2245,7 +2251,7 @@ impl App {
     fn take_keys(&self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
-        let win_only = !self.run.trial && self.game && g.win_key;
+        let win_only = !self.run.trial && self.game && !self.native_overlay && g.win_key;
         keys::WIN_ONLY.store(win_only, Relaxed);
         keys::WIN.store(on && g.win_key, Relaxed);
         keys::THEIR_START.store(self.st.cfg.search.windows_start, Relaxed);
@@ -2503,6 +2509,8 @@ impl App {
         };
         let front_is_shell_overlay = self.game && !front_is_game && wins::shell_overlay(front);
         let game = step_aside_game(self.st.cfg.games.step_aside, self.game, !covered.is_empty(), front_is_game, front_is_shell_overlay);
+        let native_overlay = game && front_is_shell_overlay;
+        let overlay_changed = std::mem::replace(&mut self.native_overlay, native_overlay) != native_overlay;
         let changed = game != self.game;
         if changed {
             self.game = game;
@@ -2513,6 +2521,8 @@ impl App {
                 self.take_over();
             }
             self.dirty |= topic::CLOCK;
+        } else if overlay_changed {
+            self.take_keys();
         }
         for s in &mut self.screens {
             let there = matches!(s.edge, Edge::Top | Edge::Right) && self.st.hide_on(s.m.id) != Hide::Never;
@@ -3543,6 +3553,18 @@ impl App {
         if was.pill != now.pill {
             self.lyrics();
         }
+        if was.feeds.mic_audio_probe != now.feeds.mic_audio_probe {
+            os::privacy::set_audio_probe(now.feeds.mic_audio_probe);
+        }
+        if was.feeds.persist_clipboard != now.feeds.persist_clipboard {
+            if now.feeds.persist_clipboard {
+                self.unsaved.stash = true;
+                self.after(Tick::Save, 500);
+            } else {
+                self.unsaved.stash = false;
+                let _ = std::fs::remove_file(file(STASH));
+            }
+        }
         self.st.stash.most = Some(now.feeds.remember);
         if was.weather.town != now.weather.town {
             self.st.weather = None;
@@ -3655,7 +3677,7 @@ impl App {
         let (st, to) = (&self.st, &self.writer);
         let mut ok = true;
         if u.config {
-            ok &= st.cfg.text().and_then(|t| to.write(file(CONFIG), t.into_bytes(), |b| b)).is_ok();
+            ok &= st.cfg.text().and_then(|t| to.write(file(CONFIG), t.into_bytes(), Ok)).is_ok();
         }
         if u.todos {
             ok &= to.save(file(TODOS), &st.todos).is_ok();
@@ -3663,7 +3685,7 @@ impl App {
         if u.own {
             ok &= to.save(file(OWN), &st.own).is_ok();
         }
-        if u.stash {
+        if u.stash && st.cfg.feeds.persist_clipboard {
             ok &= serde_json::to_vec(&st.stash).is_ok_and(|b| to.write(file(STASH), b, vault::seal).is_ok());
         }
         if u.screen {
@@ -3708,6 +3730,10 @@ impl App {
         win::destroy(self.host);
         self.screen_time();
         self.save_now();
+        if !self.st.cfg.feeds.persist_clipboard {
+            let _ = std::fs::remove_file(file(STASH));
+            let _ = std::fs::remove_dir_all(file("stash"));
+        }
         audio::stop_listening();
         keys::stop();
         tray::stop();

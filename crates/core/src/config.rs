@@ -1042,12 +1042,16 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    /// Keep copied items encrypted on disk across restarts; false keeps clipboard history in memory only.
+    pub persist_clipboard: bool,
     /// Leave out what looks like a key, a token or a private key.
     pub skip_secrets: bool,
     /// Days after which it is forgotten, except for what is kept; 0 for never.
     pub forget_days: u32,
     /// How many texts and files are remembered; pictures are fewer, see `Stash::pictures`.
     pub remember: usize,
+    /// Probe audio capture endpoints (WASAPI) for mic-in-use detection instead of Windows ConsentStore only.
+    pub mic_audio_probe: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1304,7 +1308,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
+        Self { github: String::new(), calendars: vec![], clipboard: true, persist_clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS, mic_audio_probe: false }
     }
 }
 

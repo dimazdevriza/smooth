@@ -167,13 +167,20 @@ pub fn uninstall() -> Done {
     if exe() == to {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
-        let line = format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{}\" & rmdir \"{}\"", to.display(), home().display());
-        Command::new(util::system("cmd.exe")).raw_arg(line).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW.0).spawn().map_err(wrong)?;
+        let dir = home();
+        let (to_s, home_s) = (to.to_string_lossy(), dir.to_string_lossy());
+        if safe_cmd_path(&to_s) && safe_cmd_path(&home_s) {
+            let line = format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{to_s}\" & rmdir \"{home_s}\"");
+            Command::new(util::system("cmd.exe")).raw_arg(line).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW.0).spawn().map_err(wrong)?;
+        }
     } else {
         let _ = std::fs::remove_file(&to);
         let _ = std::fs::remove_dir(home());
     }
     Ok(())
+}
+fn safe_cmd_path(p: &str) -> bool {
+    !p.is_empty() && !p.chars().any(|c| c.is_control() || matches!(c, '"' | '&' | '|' | '<' | '>' | '^' | '%' | '!'))
 }
 
 pub fn failed(e: &Error) {
@@ -352,5 +359,13 @@ mod tests {
         ] {
             assert_eq!(copy(own), None, "{own}");
         }
+    }
+    #[test]
+    fn uninstall_cmd_rejects_shell_metacharacters() {
+        assert!(super::safe_cmd_path(r"C:\Users\Alice\AppData\Local\Programs\Smooth\smooth.exe"));
+        assert!(!super::safe_cmd_path(""));
+        assert!(!super::safe_cmd_path(r"C:\Users\A&B\smooth.exe"));
+        assert!(!super::safe_cmd_path(r#"C:\Users\A"B\smooth.exe"#));
+        assert!(!super::safe_cmd_path(r"C:\Users\%TEMP%\smooth.exe"));
     }
 }
