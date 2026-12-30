@@ -261,6 +261,19 @@ impl Ears {
         out
     }
 }
+impl Drop for Ears {
+    fn drop(&mut self) {
+        let (on_new, on_state): (IAudioSessionNotification, IAudioSessionEvents) = (self.listener.to_interface(), self.listener.to_interface());
+        let on_dev: IMMNotificationClient = self.listener.to_interface();
+        unsafe {
+            for (m, list) in self.held.drain(..) {
+                let _ = m.UnregisterSessionNotification(&on_new);
+                list.iter().for_each(|c| drop(c.0.UnregisterAudioSessionNotification(&on_state)));
+            }
+            let _ = self.e.UnregisterEndpointNotificationCallback(&on_dev);
+        }
+    }
+}
 
 /// The sound Windows plays for a new volume. Whoever has chosen none there hears none.
 fn chime() {

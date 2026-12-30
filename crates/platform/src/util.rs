@@ -457,9 +457,14 @@ fn by_explorer(command: &str) -> bool {
     let program = smooth_core::removal::split(command, |p| Path::new(p).is_file()).0.to_lowercase();
     program.is_empty() || program.rsplit(['\\', '/']).next() == Some("explorer.exe")
 }
+fn safe_reveal_path(path: &str) -> bool {
+    !path.is_empty() && !path.contains('"') && !path.chars().any(char::is_control)
+}
 /// Show a file selected in its folder.
 pub fn reveal(path: &str) {
-    run(&explorer(), &format!("/select,\"{path}\""), false);
+    if safe_reveal_path(path) {
+        run(&explorer(), &format!("/select,\"{path}\""), false);
+    }
 }
 
 /// Windows asks before it does this, and says so when it did not work. Blocks, as `recycle` does.
@@ -735,6 +740,13 @@ pub fn give_back() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reveal_rejects_quotes_and_control_chars() {
+        assert!(super::safe_reveal_path(r"C:\Users\Alice\report.pdf"));
+        assert!(!super::safe_reveal_path(""));
+        assert!(!super::safe_reveal_path(r#"C:\Users\Alice\" & calc.exe"#));
+        assert!(!super::safe_reveal_path("C:\\Users\\Alice\\a\nb.txt"));
+    }
     #[test]
     fn no_whole_drive_goes_to_the_recycle_bin() {
         assert!([r"C:\a.txt", r"D:\Old things\", r"\\server\share\a.txt"].iter().all(|f| super::can_go(f)));

@@ -165,10 +165,15 @@ pub fn session(aumid: &str, group: &str) -> Option<String> {
 /// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path. A notification has no reason
 /// either to look through folders of another computer, or to start a troubleshooter that runs what it is told.
 fn is_link(s: &str) -> bool {
+    if s.chars().any(char::is_control) {
+        return false;
+    }
     let Some((scheme, _)) = s.split_once(':') else { return false };
     // One letter is a drive.
     let named = scheme.len() > 1 && scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    named && !["file", "shell", "search", "search-ms", "ms-msdt"].iter().any(|n| scheme.eq_ignore_ascii_case(n))
+    const BLOCKED: &[&str] =
+        &["file", "shell", "search", "search-ms", "ms-msdt", "ms-appinstaller", "ms-officecmd", "ms-cxh", "ms-its", "its", "mhtml", "mk", "res", "javascript", "jscript", "vbscript", "data", "blob"];
+    named && !BLOCKED.iter().any(|n| scheme.eq_ignore_ascii_case(n))
 }
 
 /// Those of one sender together, as places in the list, which has the newest first. Whoever sent something last comes first.
@@ -385,6 +390,12 @@ mod tests {
             r#"<toast activationType="protocol" launch="File:///C:/Windows/notepad.exe"/>"#,
             r#"<toast activationType="protocol" launch="shell:AppsFolder\x"/>"#,
             r#"<toast activationType="protocol" launch="search-ms:query=a&amp;crumb=location:\\server\b"/>"#,
+            r#"<toast activationType="protocol" launch="ms-appinstaller:?source=https://evil.example/a.msix"/>"#,
+            r#"<toast activationType="protocol" launch="ms-officecmd:x"/>"#,
+            r#"<toast activationType="protocol" launch="javascript:alert(1)"/>"#,
+            r#"<toast activationType="protocol" launch="vbscript:msgbox(1)"/>"#,
+            r#"<toast activationType="protocol" launch="mhtml:https://example.com/a.mht"/>"#,
+            "<toast activationType=\"protocol\" launch=\"https://example.com/\nfoo\"/>",
             r#"<toast activationType="protocol" launch="Search:query=a"/>"#,
             r#"<toast activationType="protocol" launch="ms-msdt:/id PCWDiagnostic"/>"#,
             r#"<toast activationType="protocol" launch=" ms-settings:printers"/>"#,

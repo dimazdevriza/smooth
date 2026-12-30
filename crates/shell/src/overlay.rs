@@ -1276,6 +1276,9 @@ impl Overlay {
         let news = std::mem::replace(&mut self.kept_off, on) != on;
         if news {
             self.mask(st);
+            if !on {
+                self.lift_up(self.input);
+            }
         }
         news
     }
@@ -1399,6 +1402,9 @@ impl Overlay {
     /// For games: not even the thread at the edge stays.
     pub fn vanish(&self, gone: bool) {
         win::visible(self.input, !gone);
+        if !gone {
+            self.lift_up(self.input);
+        }
     }
 
     fn span(&mut self, deep: i32) {
